@@ -285,7 +285,7 @@ export default function Dashboard() {
               <p>
                 {filtersActive
                   ? "Try clearing the filters above, or run a new search from the panel on the left."
-                  : "Run your first search from the panel on the left — pick a state, a city, and a niche, and LeadGen AI will build your call list."}
+                  : "Run your first search from the panel on the left — pick a state, a city, and a niche, and X-traordinary LeadGen will build your call list."}
               </p>
             </div>
           ) : (

@@ -38,10 +38,11 @@ async function request(path, { method = "GET", body, headers = {} } = {}) {
 export const api = {
   register: (body) => request("/api/auth/register", { method: "POST", body }),
   login: (body) => request("/api/auth/login", { method: "POST", body }),
+  demoLogin: () => request("/api/auth/demo", { method: "POST" }),
   me: () => request("/api/auth/me"),
   meta: () => request("/api/meta"),
   startSearch: (body) => request("/api/search", { method: "POST", body }),
-  searchStatus: (jobId) => request(`/api/search/${jobId}`),
+  searchStep: (jobId) => request(`/api/search/${jobId}/step`, { method: "POST" }),
   leads: (params) => request(`/api/leads?${new URLSearchParams(params)}`),
   setStatus: (leadId, status) =>
     request(`/api/leads/${leadId}`, { method: "PATCH", body: { status } }),

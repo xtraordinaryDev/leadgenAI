@@ -207,6 +207,9 @@ input, select, textarea { font-family: inherit; }
   color: var(--ink);
 }
 .logo:hover { color: var(--ink); }
+.logo-img { height: 34px; width: auto; display: block; }
+.logo-text { white-space: nowrap; }
+.logo-accent { color: #d97706; }
 .logo-mark {
   width: 32px;
   height: 32px;

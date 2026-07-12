@@ -11,6 +11,25 @@ from openai import AzureOpenAI
 
 import config
 
+SENDER_FIRST_NAME = config.SENDER_NAME.split()[0] if config.SENDER_NAME else "there"
+
+# The real offer, taken from xtraordinary-pricing.pdf, so every email sells
+# something concrete instead of a vague "let's chat about your website".
+OFFER_SUMMARY = (
+    "OUR OFFER (use the parts most relevant to this lead's problems):\n"
+    "- Professional custom 5-page website: $399 one-time setup, then plans "
+    "from $149/month — hosting, SSL, mobile optimization, SEO foundation, "
+    "contact forms, and monthly content updates all included.\n"
+    "- Growth plan ($299/mo) adds local SEO, Google Business Profile "
+    "management, and review generation — great for businesses with strong "
+    "ratings but weak online presence.\n"
+    "- Site is live within 7 business days. No contracts — cancel anytime.\n"
+    "- Migrating from Wix, GoDaddy, or an existing site is just $99, domain "
+    "included.\n"
+    "- Free 15-minute consultation with a FREE preview design of their site "
+    "before they pay anything.\n"
+)
+
 SYSTEM_PROMPT = (
     "You are a lead-scoring engine for a web design agency. Given a local "
     "business and an audit of its current website, respond ONLY with JSON: "
@@ -18,10 +37,16 @@ SYSTEM_PROMPT = (
     "site, no mobile support, ancient copyright, DIY builder), "
     '"reasons": [2-4 short strings], '
     '"pitch_angle": one sentence on the strongest selling angle, '
-    '"outreach_email": a short friendly 90-120 word cold email from '
-    f"{config.SENDER_NAME} at {config.COMPANY_NAME} referencing the specific "
-    "problems found, no placeholders left unfilled, ending with a soft call "
-    "to action}"
+    '"outreach_email": a short friendly 90-120 word cold email that '
+    f'introduces the sender as "Xavier from {config.COMPANY_NAME}" and is '
+    f'signed simply "{SENDER_FIRST_NAME}". The email must reference the '
+    "specific problems found in the audit, then pitch the single most "
+    "relevant part of the offer below with real numbers (e.g. no-website "
+    "leads: live in 7 days from $149/month; DIY-builder sites: $99 "
+    "migration; strong reviews but weak site: Growth plan with Google "
+    "Business Profile management). Always mention the free 15-minute "
+    "consultation with a free preview design before paying anything as the "
+    "call to action. No placeholders left unfilled.}\n\n" + OFFER_SUMMARY
 )
 
 _client: AzureOpenAI | None = None
@@ -145,17 +170,43 @@ def heuristic_score(business: dict) -> dict:
     pitch_angle = (
         f"Lead with the most visible gap: {reasons[0].rstrip('.').lower()}."
     )
+
+    # Match the pitch to the lead's biggest problem, using the real offer
+    # from xtraordinary-pricing.pdf.
+    if audit.get("no_website") or not audit.get("site_reachable"):
+        offer_text = (
+            "We build professional, custom websites with hosting, security, "
+            "and mobile optimization all included — live within 7 business "
+            "days, starting at just $149/month with a one-time $399 setup. "
+            "No contracts, cancel anytime."
+        )
+    elif audit.get("detected_builder") in ("Wix", "GoDaddy", "Squarespace", "Weebly"):
+        offer_text = (
+            f"We move businesses off DIY platforms like "
+            f"{audit.get('detected_builder')} for just $99 (domain included) "
+            "onto a fast, custom-designed site — fully hosted, maintained, "
+            "and mobile-optimized from $149/month. No contracts, cancel "
+            "anytime."
+        )
+    else:
+        offer_text = (
+            "We build and maintain fast, mobile-friendly websites — design, "
+            "hosting, SSL, and monthly updates all included from $149/month "
+            "with no contracts."
+        )
+
     email = (
         f"Hi,\n\n"
-        f"I came across {name} while researching local businesses in your area, "
-        f"and I noticed {problem_text}. With most customers finding businesses "
-        f"on their phones these days, that usually means missed calls and "
-        f"missed bookings.\n\n"
-        f"I'm {config.SENDER_NAME} with {config.COMPANY_NAME} — we build fast, "
-        f"modern, mobile-friendly websites for businesses like yours.\n\n"
-        f"Would you be open to a quick 10-minute chat this week? I'd be happy "
-        f"to share a free mockup of what an upgrade could look like.\n\n"
-        f"Best,\n{config.SENDER_NAME}\n{config.COMPANY_NAME}"
+        f"I'm Xavier from {config.COMPANY_NAME}. I came across {name} while "
+        f"researching local businesses in your area, and I noticed "
+        f"{problem_text}. With most customers finding businesses on their "
+        f"phones these days, that usually means missed calls and missed "
+        f"bookings.\n\n"
+        f"{offer_text}\n\n"
+        f"Would you be open to a free 15-minute consultation? I'll put "
+        f"together a free preview design of your new site — you see it "
+        f"before you pay anything.\n\n"
+        f"Best,\n{SENDER_FIRST_NAME}\n{config.COMPANY_NAME}"
     )
     return {
         "score": score,

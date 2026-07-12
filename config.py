@@ -39,6 +39,6 @@ RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 RESEND_FROM_EMAIL = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
 
 # ---------------------------------------------------------------------------
-# Storage
+# Storage — Supabase Postgres (transaction pooler URL, port 6543)
 # ---------------------------------------------------------------------------
-DB_PATH = os.getenv("DB_PATH", "leads.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "")

@@ -12,7 +12,7 @@ export default function SearchPanel({ meta, onComplete }) {
   const [maxResults, setMaxResults] = useState(20);
   const [job, setJob] = useState(null);
   const [error, setError] = useState("");
-  const pollRef = useRef(null);
+  const cancelledRef = useRef(false);
 
   const states = meta?.states || [];
   const selectedState = states.find((s) => s.code === stateCode);
@@ -22,7 +22,7 @@ export default function SearchPanel({ meta, onComplete }) {
     setCity(cities[0] || "");
   }, [stateCode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => () => clearInterval(pollRef.current), []);
+  useEffect(() => () => { cancelledRef.current = true; }, []);
 
   const effectiveCity = city === CUSTOM ? customCity.trim() : city;
   const effectiveNiche = niche === CUSTOM ? customNiche.trim() : niche;
@@ -33,27 +33,26 @@ export default function SearchPanel({ meta, onComplete }) {
     if (!effectiveNiche) return setError("Pick a niche (or type a custom one).");
     if (!effectiveCity) return setError("Pick a city (or type a custom one).");
     try {
-      const { job_id } = await api.startSearch({
+      setJob({ progress: 0, message: "Searching Google for businesses…", done: false });
+      // Discovery happens in the first request; then we drive the pipeline by
+      // asking the server to process one small chunk at a time until done.
+      let status = await api.startSearch({
         niche: effectiveNiche,
         city: effectiveCity,
         state: stateCode,
         max_results: maxResults,
       });
-      setJob({ id: job_id, progress: 0, message: "Starting search…", done: false });
-      pollRef.current = setInterval(async () => {
-        try {
-          const status = await api.searchStatus(job_id);
-          setJob(status);
-          if (status.done) {
-            clearInterval(pollRef.current);
-            onComplete?.(status);
-          }
-        } catch {
-          clearInterval(pollRef.current);
-        }
-      }, 1500);
+      setJob(status);
+      while (!status.done && !cancelledRef.current) {
+        status = await api.searchStep(status.id);
+        setJob(status);
+        // Refresh the lead list as new chunks land, not just at the end.
+        onComplete?.(status);
+      }
+      if (status.done) onComplete?.(status);
     } catch (err) {
       setError(err.message);
+      setJob(null);
     }
   };
 

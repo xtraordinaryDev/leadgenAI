@@ -10,7 +10,6 @@ the whole product runs from a single process.
 
 import csv
 import io
-import threading
 import uuid
 from pathlib import Path
 
@@ -84,6 +83,19 @@ def login(body: LoginBody):
     return {"token": auth.create_token(user["id"]), "user": auth.public_user(user)}
 
 
+DEMO_EMAIL = "demo@leadgen.ai"
+DEMO_PASSWORD = "demo1234"
+
+
+@app.post("/api/auth/demo")
+def demo_login():
+    """One-click demo access: get-or-create the shared demo account."""
+    user = db.get_user_by_email(DEMO_EMAIL)
+    if user is None:
+        user = auth.register(DEMO_EMAIL, DEMO_PASSWORD, "Demo User", config.COMPANY_NAME)
+    return {"token": auth.create_token(user["id"]), "user": auth.public_user(user)}
+
+
 @app.get("/api/auth/me")
 def me(user: dict = Depends(current_user)):
     return {"user": auth.public_user(user)}
@@ -107,8 +119,14 @@ def meta():
 
 
 # ---------------------------------------------------------------------------
-# Search jobs (discover -> audit -> score -> save, in a background thread)
+# Search jobs — chunked pipeline (serverless-safe: no threads, no memory).
+# POST /api/search discovers businesses and stores them as a job; the client
+# then calls POST /api/search/{id}/step repeatedly, each call auditing +
+# scoring a small chunk, until the job reports done.
 # ---------------------------------------------------------------------------
+STEP_CHUNK_SIZE = 4
+
+
 class SearchBody(BaseModel):
     niche: str
     city: str
@@ -116,81 +134,95 @@ class SearchBody(BaseModel):
     max_results: int = 60
 
 
-_jobs: dict[str, dict] = {}
-_jobs_lock = threading.Lock()
-
-
-def _set_job(job_id: str, **updates):
-    with _jobs_lock:
-        _jobs[job_id].update(updates)
-
-
-def _run_search_job(job_id: str, user_id: int, body: SearchBody):
-    state = meta_data.get_state(body.state)
-    state_name = state["name"] if state else body.state
-    location = f"{body.city}, {state_name}" if state_name else body.city
-    try:
-        _set_job(job_id, phase="discovering", message=f"Searching Google for {body.niche} in {location}...")
-        businesses = discovery.discover_businesses(
-            body.niche, location, max_results=body.max_results
-        )
-        total = len(businesses)
-        if total == 0:
-            _set_job(job_id, phase="done", done=True, progress=1.0, lead_count=0,
-                     message="No businesses found for that search.")
-            return
-
-        _set_job(job_id, total=total, message=f"Found {total} businesses. Auditing websites...")
-        auditor.audit_businesses(
-            businesses,
-            progress_callback=lambda i, t, b: _set_job(
-                job_id, phase="auditing", current=i,
-                progress=0.1 + 0.4 * (i / t),
-                message=f"Auditing {i}/{t}: {b['name']}",
-            ),
-        )
-        scorer.score_businesses(
-            businesses,
-            progress_callback=lambda i, t, b: _set_job(
-                job_id, phase="scoring", current=i,
-                progress=0.5 + 0.45 * (i / t),
-                message=f"Scoring {i}/{t}: {b['name']}",
-            ),
-        )
-        db.save_leads(businesses, body.niche, body.city, body.state, user_id)
-        _set_job(job_id, phase="done", done=True, progress=1.0, lead_count=total,
-                 message=f"Done — {total} leads saved.")
-    except Exception as exc:
-        _set_job(job_id, phase="error", done=True, error=str(exc),
-                 message=f"Search failed: {exc}")
+def _job_status(job: dict, message: str = "") -> dict:
+    total = job["total"] or 0
+    current = job["current"] or 0
+    done = job["phase"] in ("done", "error")
+    progress = 1.0 if done else (current / total if total else 0.0)
+    if not message:
+        if job["phase"] == "error":
+            message = f"Search failed: {job['error']}"
+        elif job["phase"] == "done":
+            message = f"Done — {total} leads saved."
+        else:
+            message = f"Processed {current}/{total} businesses..."
+    return {
+        "id": job["id"],
+        "phase": job["phase"],
+        "progress": progress,
+        "current": current,
+        "total": total,
+        "done": done,
+        "error": job["error"],
+        "lead_count": current,
+        "message": message,
+    }
 
 
 @app.post("/api/search")
 def start_search(body: SearchBody, user: dict = Depends(current_user)):
     if not body.niche.strip() or not body.city.strip():
         raise HTTPException(status_code=400, detail="Niche and city are required.")
-    body.max_results = max(1, min(60, body.max_results))
+    max_results = max(1, min(60, body.max_results))
+
+    state = meta_data.get_state(body.state)
+    state_name = state["name"] if state else body.state
+    location = f"{body.city}, {state_name}" if state_name else body.city
+
+    try:
+        businesses = discovery.discover_businesses(
+            body.niche, location, max_results=max_results
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Discovery failed: {exc}")
+
     job_id = uuid.uuid4().hex
-    with _jobs_lock:
-        _jobs[job_id] = {
-            "id": job_id, "user_id": user["id"], "phase": "starting",
-            "progress": 0.0, "current": 0, "total": 0, "done": False,
-            "error": None, "lead_count": 0, "message": "Starting search...",
-        }
-    thread = threading.Thread(
-        target=_run_search_job, args=(job_id, user["id"], body), daemon=True
+    job = db.create_job(
+        job_id, user["id"], body.niche, body.city, body.state, businesses
     )
-    thread.start()
-    return {"job_id": job_id}
+    if not businesses:
+        db.update_job(job_id, phase="done")
+        job["phase"] = "done"
+        return _job_status(job, message="No businesses found for that search.")
+    return _job_status(
+        job, message=f"Found {len(businesses)} businesses. Processing..."
+    )
 
 
-@app.get("/api/search/{job_id}")
-def search_status(job_id: str, user: dict = Depends(current_user)):
-    with _jobs_lock:
-        job = _jobs.get(job_id)
-    if not job or job["user_id"] != user["id"]:
+@app.post("/api/search/{job_id}/step")
+def search_step(job_id: str, user: dict = Depends(current_user)):
+    """Process the next chunk of a search job. Called in a loop by the client."""
+    job = db.get_job(job_id, user_id=user["id"])
+    if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    return {k: v for k, v in job.items() if k != "user_id"}
+    if job["phase"] in ("done", "error"):
+        return _job_status(job)
+
+    pending = job["pending"] or []
+    chunk, rest = pending[:STEP_CHUNK_SIZE], pending[STEP_CHUNK_SIZE:]
+
+    try:
+        auditor.audit_businesses(chunk)
+        scorer.score_businesses(chunk)
+        db.save_leads(chunk, job["niche"], job["city"], job["state"], user["id"])
+    except Exception as exc:
+        db.update_job(job_id, phase="error", error=str(exc))
+        job.update(phase="error", error=str(exc))
+        return _job_status(job)
+
+    current = (job["current"] or 0) + len(chunk)
+    phase = "done" if not rest else "processing"
+    db.update_job(job_id, phase=phase, current=current, pending=rest)
+    job.update(phase=phase, current=current)
+    last_name = chunk[-1]["name"] if chunk else ""
+    return _job_status(
+        job,
+        message=(
+            f"Done — {current} leads saved."
+            if phase == "done"
+            else f"Scored {current}/{job['total']}: {last_name}"
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------

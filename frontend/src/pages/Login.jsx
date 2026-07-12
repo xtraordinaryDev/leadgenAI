@@ -4,12 +4,13 @@ import { useAuth } from "../AuthContext";
 import Logo from "../components/Logo";
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, demoLogin } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -22,6 +23,19 @@ export default function Login() {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const enterDemo = async () => {
+    setError("");
+    setDemoBusy(true);
+    try {
+      await demoLogin();
+      navigate("/dashboard");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDemoBusy(false);
     }
   };
 
@@ -65,6 +79,14 @@ export default function Login() {
           </div>
           <button className="btn btn-primary btn-block" disabled={busy}>
             {busy ? <span className="spinner" /> : "Log in"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-block"
+            onClick={enterDemo}
+            disabled={demoBusy}
+          >
+            {demoBusy ? <span className="spinner" /> : "Try the demo — no sign-up"}
           </button>
           <div className="auth-switch">
             New here? <Link to="/register">Create a free account</Link>

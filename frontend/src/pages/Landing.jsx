@@ -42,7 +42,7 @@ const STEPS = [
   },
   {
     title: "Let the engine run",
-    text: "LeadGen AI finds up to 60 businesses, audits every website, scores each lead, and writes the outreach — all in a few minutes.",
+    text: "X-traordinary LeadGen finds up to 60 businesses, audits every website, scores each lead, and writes the outreach — all in a few minutes.",
   },
   {
     title: "Close the hottest leads",
@@ -166,7 +166,7 @@ export default function Landing() {
           <span className="grad">desperately need a new website</span>
         </h1>
         <p>
-          LeadGen AI scans any city for local businesses, audits their websites,
+          X-traordinary LeadGen scans any city for local businesses, audits their websites,
           scores how badly they need your help, and writes the outreach email —
           so you spend your time closing, not prospecting.
         </p>
@@ -279,7 +279,7 @@ export default function Landing() {
       </div>
 
       <footer className="footer">
-        🎯 LeadGen AI — AI lead generation for web design businesses. ©{" "}
+        X-traordinary LeadGen — AI lead generation for web design businesses. ©{" "}
         {new Date().getFullYear()}
       </footer>
     </>
