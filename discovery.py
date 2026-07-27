@@ -10,10 +10,16 @@ import time
 import requests
 
 import config
+import db
 
 SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
 MAX_RESULTS = 60
 PAGE_SIZE = 20
+
+# Hard ceiling on requests per single search, independent of the daily cap.
+# Places returns at most 60 results over 3 pages; anything beyond that means
+# the pagination loop is misbehaving and should stop rather than keep billing.
+MAX_REQUESTS_PER_SEARCH = 3
 
 # Comma-separated field mask of the place fields we need (plus the
 # pagination token, which must be requested explicitly).
@@ -73,14 +79,25 @@ def discover_businesses(niche: str, city: str, max_results: int = MAX_RESULTS) -
 
     businesses: list[dict] = []
     page_token: str | None = None
+    requests_made = 0
 
-    while len(businesses) < max_results:
+    while len(businesses) < max_results and requests_made < MAX_REQUESTS_PER_SEARCH:
         body: dict = {
             "textQuery": query,
             "pageSize": min(PAGE_SIZE, max_results - len(businesses)),
         }
         if page_token:
             body["pageToken"] = page_token
+
+        # Reserve against both caps BEFORE spending money on the request.
+        # Monthly first: it guards the 1,000-request free tier, so hitting it
+        # is the difference between a $0 bill and a real one. Raises
+        # db.QuotaExceeded, which callers surface rather than retry.
+        db.consume_quota(
+            "places_requests", config.PLACES_MONTHLY_REQUEST_CAP, period="month"
+        )
+        db.consume_quota("places_requests", config.PLACES_DAILY_REQUEST_CAP)
+        requests_made += 1
 
         response = requests.post(SEARCH_URL, headers=headers, json=body, timeout=30)
         if response.status_code != 200:

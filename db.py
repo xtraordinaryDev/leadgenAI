@@ -63,6 +63,64 @@ def _now() -> str:
 
 
 # ---------------------------------------------------------------------------
+# Spend guardrails
+# ---------------------------------------------------------------------------
+class QuotaExceeded(RuntimeError):
+    """A daily spend cap was hit. Never retry — the cap resets at UTC midnight."""
+
+
+def _period_key(period: str) -> str:
+    """UTC bucket a quota counts against: '2026-07-27' or '2026-07'."""
+    now = datetime.now(timezone.utc)
+    return now.strftime("%Y-%m") if period == "month" else now.date().isoformat()
+
+
+def consume_quota(
+    metric: str, cap: int, amount: int = 1, scope: str = "", period: str = "day"
+) -> int:
+    """Reserve `amount` units of a daily or monthly quota, atomically.
+
+    The increment and the read happen in one statement, so concurrent
+    serverless invocations can never both slip under the same cap. Callers
+    must reserve BEFORE spending money, not after -- a crash between the two
+    over-counts (safe), while the reverse under-counts (expensive).
+
+    Returns the running total for the period. Raises QuotaExceeded if this
+    reservation would push the total past `cap`.
+    """
+    init_schema()
+    with _connect() as conn:
+        row = conn.execute(
+            "INSERT INTO api_usage (day, metric, scope, count)"
+            " VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (day, metric, scope)"
+            " DO UPDATE SET count = api_usage.count + EXCLUDED.count"
+            " RETURNING count",
+            (_period_key(period), metric, scope, amount),
+        ).fetchone()
+    used = row["count"]
+    if used > cap:
+        resets = "at midnight UTC" if period == "day" else "on the 1st"
+        raise QuotaExceeded(
+            f"{period.capitalize()}ly limit reached for {metric} "
+            f"({used - amount}/{cap} used). This resets {resets}."
+        )
+    return used
+
+
+def quota_used(metric: str, scope: str = "", period: str = "day") -> int:
+    """Running total for a metric this period (0 if nothing recorded yet)."""
+    init_schema()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT count FROM api_usage WHERE day = %s AND metric = %s"
+            " AND scope = %s",
+            (_period_key(period), metric, scope),
+        ).fetchone()
+    return row["count"] if row else 0
+
+
+# ---------------------------------------------------------------------------
 # Users
 # ---------------------------------------------------------------------------
 def create_user(email: str, password_hash: str, name: str, company: str) -> dict:

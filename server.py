@@ -169,10 +169,21 @@ def start_search(body: SearchBody, user: dict = Depends(current_user)):
     state_name = state["name"] if state else body.state
     location = f"{body.city}, {state_name}" if state_name else body.city
 
+    # Per-account daily search cap, checked before the account-wide request cap
+    # so one user (or the shared demo login) can't drain the whole day's budget.
+    try:
+        db.consume_quota(
+            "user_searches", config.USER_DAILY_SEARCH_CAP, scope=str(user["id"])
+        )
+    except db.QuotaExceeded as exc:
+        raise HTTPException(status_code=429, detail=str(exc))
+
     try:
         businesses = discovery.discover_businesses(
             body.niche, location, max_results=max_results
         )
+    except db.QuotaExceeded as exc:
+        raise HTTPException(status_code=429, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Discovery failed: {exc}")
 

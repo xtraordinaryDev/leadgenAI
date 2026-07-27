@@ -55,3 +55,16 @@ CREATE TABLE IF NOT EXISTS search_jobs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_user ON search_jobs(user_id);
+
+-- Spend guardrail counters. Every billable Google Places request is reserved
+-- here BEFORE it is sent, so a runaway loop or a leaked key can never bill
+-- more than the configured daily cap. Rows are (UTC day, metric, scope):
+--   ('2026-07-27', 'places_requests', '')   -- account-wide request count
+--   ('2026-07-27', 'user_searches',   '42') -- searches started by user 42
+CREATE TABLE IF NOT EXISTS api_usage (
+    day TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT '',
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, metric, scope)
+);

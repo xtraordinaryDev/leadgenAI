@@ -25,6 +25,26 @@ COMPANY_NAME = os.getenv("COMPANY_NAME", "Your Web Design Co")
 GOOGLE_PLACES_API_KEY = os.getenv("GOOGLE_PLACES_API_KEY", "")
 
 # ---------------------------------------------------------------------------
+# Spend guardrails
+#
+# Places Text Search is billed PER REQUEST, not per result. Our field mask asks
+# for nationalPhoneNumber / websiteUri / rating / userRatingCount, which are all
+# Enterprise-tier fields -- and a single Enterprise field bills the whole
+# request at the Enterprise SKU: 1,000 free requests per MONTH, then $35/1,000.
+#
+# So the monthly cap is the one that matters; it defaults to exactly the free
+# allowance, meaning a default deployment cannot generate a Google bill at all.
+# The daily cap is burst protection so one bad afternoon can't eat the month.
+#
+# Mirror these with a quota on the Places API in the Google Cloud Console --
+# that is the only limit that still holds if the key leaks and is used
+# outside this app.
+# ---------------------------------------------------------------------------
+PLACES_MONTHLY_REQUEST_CAP = int(os.getenv("PLACES_MONTHLY_REQUEST_CAP", "1000"))
+PLACES_DAILY_REQUEST_CAP = int(os.getenv("PLACES_DAILY_REQUEST_CAP", "100"))
+USER_DAILY_SEARCH_CAP = int(os.getenv("USER_DAILY_SEARCH_CAP", "10"))
+
+# ---------------------------------------------------------------------------
 # Azure AI Foundry (Azure OpenAI)
 # ---------------------------------------------------------------------------
 AZURE_OPENAI_ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT", "")
